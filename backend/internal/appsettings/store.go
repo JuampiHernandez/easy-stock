@@ -51,7 +51,7 @@ type Credentials struct {
 	THSCookie       string `json:"ths_cookie"`
 	XueqiuCookie    string `json:"xueqiu_cookie"`
 	EastMoneyCookie string `json:"eastmoney_cookie"`
-	FirecrawlAPIKey string `json:"firecrawl_api_key,omitempty"`
+	FirecrawlAPIKey string `json:"firecrawl_api_key"`
 }
 
 type ReviewAutomation struct {
