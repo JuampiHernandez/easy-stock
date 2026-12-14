@@ -66,6 +66,36 @@ func TestSettingsAPIStoresSecretsWithoutReturningThem(t *testing.T) {
 	}
 }
 
+func TestSettingsAPIStoresAndClearsFirecrawlAPIKey(t *testing.T) {
+	store, err := appsettings.Open(filepath.Join(t.TempDir(), "settings.json"))
+	if err != nil {
+		t.Fatalf("open settings: %v", err)
+	}
+	server := NewServer(Config{SettingsStore: store, AgentGateway: &fakeAgentGateway{status: agent.Status{Available: true}}})
+	put := func(body string) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		server.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/settings", strings.NewReader(body)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+		}
+		return rec.Body.String()
+	}
+
+	response := put(`{"credentials":{"firecrawl_api_key":"fc-private-12345678"}}`)
+	if strings.Contains(response, "fc-private") || !strings.Contains(response, `"firecrawl_api_key":{"configured":true`) {
+		t.Fatalf("settings response leaked or missed the Firecrawl key status: %s", response)
+	}
+	if store.Snapshot().Credentials.FirecrawlAPIKey != "fc-private-12345678" {
+		t.Fatalf("Firecrawl key was not stored: %+v", store.Snapshot().Credentials)
+	}
+
+	put(`{"clear_secrets":["firecrawl_api_key"]}`)
+	if store.Snapshot().Credentials.FirecrawlAPIKey != "" {
+		t.Fatal("Firecrawl key was not cleared")
+	}
+}
+
 func TestSettingsLLMConnectionUsesSavedOpenAICompatibleConfig(t *testing.T) {
 	store, err := appsettings.Open("")
 	if err != nil {

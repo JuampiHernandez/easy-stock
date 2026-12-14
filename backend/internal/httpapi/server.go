@@ -26,6 +26,7 @@ import (
 	"easy-stock/backend/internal/providers/cls"
 	"easy-stock/backend/internal/providers/duanxianxia"
 	"easy-stock/backend/internal/providers/eastmoney"
+	"easy-stock/backend/internal/providers/firecrawlalexandria"
 	"easy-stock/backend/internal/providers/fund"
 	futurespositionprovider "easy-stock/backend/internal/providers/futuresposition"
 	"easy-stock/backend/internal/providers/hotstock"
@@ -244,8 +245,15 @@ func NewServer(config any) *Server {
 		cfg.ETFSubscriptions = eastMoneyClient
 	}
 	if cfg.MarketOverview == nil {
+		alexandriaClient := firecrawlalexandria.NewClient(firecrawlalexandria.WithAPIKey(func() string {
+			if cfg.SettingsStore == nil {
+				return ""
+			}
+			return cfg.SettingsStore.Snapshot().Credentials.FirecrawlAPIKey
+		}))
 		cfg.MarketOverview = marketoverviewprovider.New(eastMoneyClient, tencentClient, tencentClient, sinaClient,
-			marketoverviewprovider.WithDomesticIndexes(tdxClient), marketoverviewprovider.WithSecondaryIndexFallback(sinaClient))
+			marketoverviewprovider.WithDomesticIndexes(tdxClient), marketoverviewprovider.WithSecondaryIndexFallback(sinaClient),
+			marketoverviewprovider.WithOptionalSource(alexandriaClient))
 	}
 	if cfg.SectorMap == nil {
 		mapper := sector.NewMapper(

@@ -45,6 +45,15 @@ type IndexSeriesProvider interface {
 	MarketIndexSeries(ctx context.Context, id string, period string, limit int) (foundation.MarketIndexSeries, error)
 }
 
+// OptionalSource is a key-gated source for announcements and 龙虎榜 data
+// (Firecrawl Alexandria). It is only tried while Enabled reports true.
+type OptionalSource interface {
+	Enabled() bool
+	MarketBillboard(ctx context.Context, tradeDate string, limit int) ([]foundation.MarketBillboardItem, foundation.SourceMeta, error)
+	MarketBillboardDetail(ctx context.Context, symbol string, tradeDate string, reason string) (foundation.MarketBillboardDetail, foundation.SourceMeta, error)
+	MarketAnnouncements(ctx context.Context, query string, symbol string, category string, limit int) ([]foundation.MarketResearchItem, foundation.SourceMeta, error)
+}
+
 type Provider struct {
 	domestic         IndexProvider
 	primary          Primary
@@ -52,7 +61,12 @@ type Provider struct {
 	indexFallback2   IndexSeriesProvider
 	industryProvider IndustryMomentumProvider
 	fundFlowProvider FundFlowProvider
+	optional         OptionalSource
 }
+
+// optionalSourceTimeout keeps a slow optional source from using up the
+// request budget the Eastmoney fallback still needs.
+const optionalSourceTimeout = 10 * time.Second
 
 // Option 让调用方按需追加备用通道，避免把构造签名撑成四个位置参数。
 type Option func(*Provider)
@@ -61,6 +75,16 @@ type Option func(*Provider)
 // 偏离值计算强依赖基准指数，单一路径抖动就会让整块异动页失去数据。
 func WithSecondaryIndexFallback(fallback IndexSeriesProvider) Option {
 	return func(p *Provider) { p.indexFallback2 = fallback }
+}
+
+// WithOptionalSource tries source first for announcements and 龙虎榜 while it
+// is enabled; on failure the primary source is used with meta.fallback_reason set.
+func WithOptionalSource(source OptionalSource) Option {
+	return func(p *Provider) { p.optional = source }
+}
+
+func (p *Provider) optionalEnabled() bool {
+	return p.optional != nil && p.optional.Enabled()
 }
 
 func WithDomesticIndexes(provider IndexProvider) Option {
@@ -254,15 +278,65 @@ func joinFallbackReason(primary string, secondary string) string {
 }
 
 func (p *Provider) MarketBillboard(ctx context.Context, tradeDate string, limit int) ([]foundation.MarketBillboardItem, foundation.SourceMeta, error) {
-	return p.primary.MarketBillboard(ctx, tradeDate, limit)
+	if !p.optionalEnabled() {
+		return p.primary.MarketBillboard(ctx, tradeDate, limit)
+	}
+	attempt, cancel := context.WithTimeout(ctx, optionalSourceTimeout)
+	items, meta, err := p.optional.MarketBillboard(attempt, tradeDate, limit)
+	cancel()
+	if err == nil {
+		return items, meta, nil
+	}
+	fallbackItems, fallbackMeta, fallbackErr := p.primary.MarketBillboard(ctx, tradeDate, limit)
+	if fallbackErr != nil {
+		return nil, foundation.SourceMeta{}, fmt.Errorf("firecrawl alexandria billboard failed: %v; eastmoney fallback failed: %w", err, fallbackErr)
+	}
+	fallbackMeta.FallbackReason = joinFallbackReason("Firecrawl Alexandria 龙虎榜不可用，已回退东方财富", fallbackMeta.FallbackReason)
+	for index := range fallbackItems {
+		fallbackItems[index].Meta = fallbackMeta
+	}
+	return fallbackItems, fallbackMeta, nil
 }
 
 func (p *Provider) MarketBillboardDetail(ctx context.Context, symbol string, tradeDate string, reason string) (foundation.MarketBillboardDetail, foundation.SourceMeta, error) {
-	return p.primary.MarketBillboardDetail(ctx, symbol, tradeDate, reason)
+	if !p.optionalEnabled() {
+		return p.primary.MarketBillboardDetail(ctx, symbol, tradeDate, reason)
+	}
+	attempt, cancel := context.WithTimeout(ctx, optionalSourceTimeout)
+	detail, meta, err := p.optional.MarketBillboardDetail(attempt, symbol, tradeDate, reason)
+	cancel()
+	if err == nil {
+		return detail, meta, nil
+	}
+	fallback, fallbackMeta, fallbackErr := p.primary.MarketBillboardDetail(ctx, symbol, tradeDate, reason)
+	if fallbackErr != nil {
+		return foundation.MarketBillboardDetail{}, foundation.SourceMeta{}, fmt.Errorf("firecrawl alexandria billboard detail failed: %v; eastmoney fallback failed: %w", err, fallbackErr)
+	}
+	fallbackMeta.FallbackReason = joinFallbackReason("Firecrawl Alexandria 龙虎榜席位不可用，已回退东方财富", fallbackMeta.FallbackReason)
+	fallback.Meta = fallbackMeta
+	return fallback, fallbackMeta, nil
 }
 
 func (p *Provider) MarketAnnouncements(ctx context.Context, query string, symbol string, category string, limit int) ([]foundation.MarketResearchItem, foundation.SourceMeta, error) {
-	return p.primary.MarketAnnouncements(ctx, query, symbol, category, limit)
+	// Cninfo has no equivalent of Eastmoney's announcement columns.
+	if !p.optionalEnabled() || (category != "" && category != "all") {
+		return p.primary.MarketAnnouncements(ctx, query, symbol, category, limit)
+	}
+	attempt, cancel := context.WithTimeout(ctx, optionalSourceTimeout)
+	items, meta, err := p.optional.MarketAnnouncements(attempt, query, symbol, category, limit)
+	cancel()
+	if err == nil {
+		return items, meta, nil
+	}
+	fallbackItems, fallbackMeta, fallbackErr := p.primary.MarketAnnouncements(ctx, query, symbol, category, limit)
+	if fallbackErr != nil {
+		return nil, foundation.SourceMeta{}, fmt.Errorf("firecrawl alexandria announcements failed: %v; eastmoney fallback failed: %w", err, fallbackErr)
+	}
+	fallbackMeta.FallbackReason = joinFallbackReason("Firecrawl Alexandria 巨潮公告不可用，已回退东方财富", fallbackMeta.FallbackReason)
+	for index := range fallbackItems {
+		fallbackItems[index].Meta = fallbackMeta
+	}
+	return fallbackItems, fallbackMeta, nil
 }
 
 func (p *Provider) MarketAnnouncementContent(ctx context.Context, id string) (string, error) {

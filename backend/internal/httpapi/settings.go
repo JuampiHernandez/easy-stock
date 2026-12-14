@@ -39,6 +39,7 @@ type settingsView struct {
 		THSCookie       secretSettingStatus `json:"ths_cookie"`
 		XueqiuCookie    secretSettingStatus `json:"xueqiu_cookie"`
 		EastMoneyCookie secretSettingStatus `json:"eastmoney_cookie"`
+		FirecrawlAPIKey secretSettingStatus `json:"firecrawl_api_key"`
 	} `json:"credentials"`
 	ReviewAutomation struct {
 		Profiles []reviewSourceProfileView `json:"profiles"`
@@ -110,6 +111,7 @@ type settingsUpdateRequest struct {
 		THSCookie       *string `json:"ths_cookie"`
 		XueqiuCookie    *string `json:"xueqiu_cookie"`
 		EastMoneyCookie *string `json:"eastmoney_cookie"`
+		FirecrawlAPIKey *string `json:"firecrawl_api_key"`
 	} `json:"credentials"`
 	ClearSecrets     []string `json:"clear_secrets"`
 	ReviewAutomation struct {
@@ -238,6 +240,7 @@ func (s *Server) settingsUpdate(w http.ResponseWriter, r *http.Request) {
 		// partitions. Remove the legacy shared cookie whenever settings are saved.
 		values.Credentials.XueqiuCookie = ""
 		applyOptionalSecret(&values.Credentials.EastMoneyCookie, request.Credentials.EastMoneyCookie)
+		applyOptionalSecret(&values.Credentials.FirecrawlAPIKey, request.Credentials.FirecrawlAPIKey)
 		for _, key := range request.ClearSecrets {
 			switch key {
 			case "llm_api_key":
@@ -250,6 +253,8 @@ func (s *Server) settingsUpdate(w http.ResponseWriter, r *http.Request) {
 				values.Credentials.XueqiuCookie = ""
 			case "eastmoney_cookie":
 				values.Credentials.EastMoneyCookie = ""
+			case "firecrawl_api_key":
+				values.Credentials.FirecrawlAPIKey = ""
 			}
 		}
 		if request.ReviewAutomation.Profiles != nil {
@@ -474,6 +479,7 @@ func validateSingleLLM(request settingsUpdateRequest) error {
 		request.Credentials.THSCookie,
 		request.Credentials.XueqiuCookie,
 		request.Credentials.EastMoneyCookie,
+		request.Credentials.FirecrawlAPIKey,
 	}
 	for _, secret := range secrets {
 		if secret != nil && len(*secret) > 16<<10 {
@@ -482,7 +488,7 @@ func validateSingleLLM(request settingsUpdateRequest) error {
 	}
 	allowedClear := map[string]bool{
 		"llm_api_key": true, "tushare_token": true, "ths_cookie": true,
-		"xueqiu_cookie": true, "eastmoney_cookie": true,
+		"xueqiu_cookie": true, "eastmoney_cookie": true, "firecrawl_api_key": true,
 	}
 	for _, key := range request.ClearSecrets {
 		if !allowedClear[key] {
@@ -544,6 +550,7 @@ func (s *Server) buildSettingsView(values appsettings.Values) settingsView {
 	view.Credentials.THSCookie = secretStatus(values.Credentials.THSCookie)
 	view.Credentials.XueqiuCookie = secretStatus(values.Credentials.XueqiuCookie)
 	view.Credentials.EastMoneyCookie = secretStatus(values.Credentials.EastMoneyCookie)
+	view.Credentials.FirecrawlAPIKey = secretStatus(values.Credentials.FirecrawlAPIKey)
 	view.ReviewAutomation.Profiles = make([]reviewSourceProfileView, 0, len(values.ReviewAutomation.Profiles))
 	for _, profile := range values.ReviewAutomation.Profiles {
 		view.ReviewAutomation.Profiles = append(view.ReviewAutomation.Profiles, reviewSourceProfileView{ID: profile.ID, Source: profile.Source, Name: profile.Name, BaseURL: profile.BaseURL, Credential: secretStatus(profile.Credential), SyncHour: profile.SyncHour, AutoAnalyze: profile.AutoAnalyze, Enabled: profile.Enabled})
